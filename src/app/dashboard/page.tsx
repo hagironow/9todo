@@ -39,6 +39,7 @@ import SlotPickerModal from '@/components/modals/SlotPickerModal';
 import ProjectCreateModal from '@/components/modals/ProjectCreateModal';
 import ProjectSelectModal from '@/components/modals/ProjectSelectModal';
 import LoginModal from '@/components/modals/LoginModal';
+import SyncModal from '@/components/modals/SyncModal';
 import CalendarModal from '@/components/modals/CalendarModal';
 import RecurrenceSetupModal from '@/components/modals/RecurrenceSetupModal';
 import type { RecurrenceSetupData } from '@/components/modals/RecurrenceSetupModal';
@@ -124,6 +125,10 @@ export default function Home() {
     setActiveProjectFilter,
     setColorTheme,
     batchUpdate,
+    sync,
+    syncNow,
+    connectSync,
+    disconnectSync,
     archiveProject,
     setProjectFirstMode,
     addNote,
@@ -148,6 +153,7 @@ export default function Home() {
   const [today, setToday] = useState<string>(getToday);
   const [searchOpen, setSearchOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
 
   // 뷰 전환 추적
   const handleViewChange = useCallback((filterId: string | null) => {
@@ -847,6 +853,7 @@ export default function Home() {
           input.click();
         }}
         onResetData={() => setResetConfirmOpen(true)}
+        onSync={() => setSyncModalOpen(true)}
         projectFirstMode={state.projectFirstMode}
         onProjectFirstModeChange={(enabled) => {
           setProjectFirstMode(enabled);
@@ -1254,6 +1261,16 @@ export default function Home() {
         />
       )}
 
+      <SyncModal
+        open={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        enabled={sync.enabled}
+        status={sync.status}
+        lastSyncedAt={sync.lastSyncedAt}
+        onConnect={connectSync}
+        onSyncNow={() => void syncNow()}
+        onDisconnect={disconnectSync}
+      />
       <LoginModal
         open={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
