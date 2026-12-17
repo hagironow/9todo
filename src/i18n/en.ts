@@ -242,6 +242,8 @@ const en: Translations = {
   changeProject: 'Change project',
   repeat: 'Repeat',
   undoComplete: 'Undo complete',
+  undoDefer: 'Undo defer',
+  undoDeferBlocked: 'The deferred copy was already completed or deferred again, so it can’t be undone.',
   dragToMove: 'Drag to move',
   inUse: 'In use',
   empty: 'Empty',

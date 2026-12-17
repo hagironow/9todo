@@ -240,6 +240,8 @@ const ko = {
   changeProject: '프로젝트 변경',
   repeat: '반복',
   undoComplete: '완료 취소',
+  undoDefer: '미루기 취소',
+  undoDeferBlocked: '미룬 항목을 이미 완료했거나 다시 미뤄서 되돌릴 수 없어요.',
   dragToMove: '드래그하여 이동',
   inUse: '사용 중',
   empty: '비어 있음',
