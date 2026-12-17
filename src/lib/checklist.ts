@@ -40,6 +40,23 @@ export function toggleCheck(title: string, lineIndex: number): string {
   return lines.join('\n');
 }
 
+/**
+ * 또하기용 — 체크된 줄을 지우고 남은 체크리스트만 남긴다.
+ * 체크박스가 없거나 남은 체크가 하나도 없으면 원래 제목을 그대로 돌려준다 (빈 블록 방지).
+ */
+export function removeCheckedLines(title: string): string {
+  const lines = parseTitle(title);
+  const hasUnchecked = lines.some((l) => l.kind === 'check' && !l.checked);
+  if (!hasUnchecked) return title;
+  return title
+    .split('\n')
+    .filter((_, i) => {
+      const l = lines[i];
+      return !(l.kind === 'check' && l.checked);
+    })
+    .join('\n');
+}
+
 /** 체크 상태만 다르고 내용은 같은지 — 반복 일정 수정 모달을 건너뛸 때 쓴다 */
 export function sameIgnoringChecks(a: string, b: string): boolean {
   const norm = (s: string) => s.replace(/^(\s*)- \[(x|X)\]/gm, '$1- [ ]');

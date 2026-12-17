@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   output: "export",
   productionBrowserSourceMaps: false,
   compress: true,
-  allowedDevOrigins: ["http://192.168.0.231:3000", "192.168.0.231"],
+  allowedDevOrigins: ["192.168.0.231", "192.168.45.240"],
 };
 
 export default nextConfig;

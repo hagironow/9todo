@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { Check, SkipForward, RefreshCw, Trash2, Plus, Repeat, Inbox } from 'lucide-react';
 import { TimePeriod, Priority, ScheduledItem, SlotCoord, Project } from '@/lib/types';
 import Badge from '@/components/ui/Badge';
 import ColorDot from '@/components/ui/ColorDot';
 import ChecklistText from '@/components/ui/ChecklistText';
-import { hasChecklist, isAllChecked } from '@/lib/checklist';
+import { hasChecklist, isAllChecked, dropEmptyChecks } from '@/lib/checklist';
+import { useChecklistShiftEnter } from '@/hooks/useChecklistShiftEnter';
 import { useLocale } from '@/i18n/context';
 
 interface MobileTimetableListProps {
@@ -62,7 +64,10 @@ interface CardItem {
   isRoutine: boolean;
 }
 
-// ─── Item Card (tap to reveal actions) ────────────────────────────────────────
+const LONG_PRESS_MS = 450;
+const MOVE_CANCEL_PX = 10;
+
+// ─── Item Card (tap = edit, long press = actions) ─────────────────────────────
 
 function MobileCard({
   card,
@@ -122,9 +127,92 @@ function MobileCard({
     ? 'var(--accent)'
     : 'var(--border-subtle)';
 
+  const canEdit = !isReadOnly && !isCompleted && !isRoutine && !!onUpdateTitle;
+  const canShowActions = !isReadOnly && !isCompleted;
+
+  // ── 탭 = 수정 ──
+  const [editing, setEditing] = useState(false);
+  const [editValue, setEditValue] = useState(title);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const checklistKeys = useChecklistShiftEnter(setEditValue);
+
+  const startEdit = () => {
+    // iOS는 탭 이벤트 안에서 focus해야 키보드가 올라온다 → flushSync로 즉시 렌더 후 focus
+    flushSync(() => {
+      setEditValue(title);
+      setEditing(true);
+    });
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = el.scrollHeight + 'px';
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  };
+
+  const commitEdit = () => {
+    setEditing(false);
+    const trimmed = dropEmptyChecks(editValue).trim();
+    if (trimmed && trimmed !== title && onUpdateTitle) onUpdateTitle(item, trimmed);
+  };
+
+  const cancelEdit = () => {
+    setEditing(false);
+    setEditValue(title);
+  };
+
+  // ── 길게 누르기 = 액션 (완료/미루기/반복/삭제/백로그) ──
+  const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressedRef = useRef(false);
+
+  const clearPress = () => {
+    if (pressTimerRef.current) clearTimeout(pressTimerRef.current);
+    pressTimerRef.current = null;
+    pressStartRef.current = null;
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (!canShowActions || editing) return;
+    const t0 = e.touches[0];
+    pressStartRef.current = { x: t0.clientX, y: t0.clientY };
+    longPressedRef.current = false;
+    pressTimerRef.current = setTimeout(() => {
+      longPressedRef.current = true;
+      pressTimerRef.current = null;
+      navigator.vibrate?.(10);
+      onTap(item.id);
+    }, LONG_PRESS_MS);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const start = pressStartRef.current;
+    if (!start) return;
+    const t0 = e.touches[0];
+    if (Math.abs(t0.clientX - start.x) > MOVE_CANCEL_PX || Math.abs(t0.clientY - start.y) > MOVE_CANCEL_PX) {
+      clearPress(); // 스크롤 중이면 길게 누르기 취소
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    clearPress();
+    if (longPressedRef.current) {
+      // 손을 뗄 때 생기는 click이 방금 뜬 액션 버튼(완료 등)을 누르지 않도록 막는다
+      e.preventDefault();
+      longPressedRef.current = false;
+    }
+  };
+
+  useEffect(() => () => clearPress(), []);
+
   const handleTap = () => {
-    if (isReadOnly || isCompleted) return;
-    onTap(isTapped ? null : item.id);
+    if (editing) return;
+    if (isTapped) {
+      onTap(null);
+      return;
+    }
+    if (canEdit) startEdit();
   };
 
   return (
@@ -134,8 +222,19 @@ function MobileCard({
         isCompleted ? 'bg-[var(--grid-bg)]' : 'bg-[var(--card)]',
         isToday !== false && period === currentPeriod && priority === 1 && !isCompleted ? 'animate-highlight' : '',
       ].join(' ')}
-      style={isRoutine ? { border: '1px dashed var(--border-subtle)' } : undefined}
+      style={{
+        ...(isRoutine ? { border: '1px dashed var(--border-subtle)' } : {}),
+        // 길게 누를 때 iOS 텍스트 선택/미리보기 메뉴 방지
+        WebkitTouchCallout: 'none',
+        WebkitUserSelect: editing ? 'text' : 'none',
+        userSelect: editing ? 'text' : 'none',
+      }}
       onClick={handleTap}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={clearPress}
+      onContextMenu={(e) => { if (canShowActions) e.preventDefault(); }}
     >
       {/* Left color bar — indented, no vertical padding */}
       <div className="flex-shrink-0 pl-3 flex items-stretch">
@@ -192,6 +291,26 @@ function MobileCard({
             )}
           </div>
           {/* Title */}
+          {editing ? (
+            <textarea
+              ref={textareaRef}
+              value={editValue}
+              onChange={(e) => setEditValue(e.target.value)}
+              onBlur={commitEdit}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (checklistKeys.onKeyDown(e)) return;
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); commitEdit(); }
+                if (e.key === 'Escape') cancelEdit();
+              }}
+              onCompositionEnd={checklistKeys.onCompositionEnd}
+              onInput={(e) => { const el = e.currentTarget; el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }}
+              rows={1}
+              enterKeyHint="done"
+              // 16px 미만이면 iOS가 화면을 확대함
+              className="w-full text-[16px] font-medium leading-snug text-[var(--card-foreground)] bg-transparent border-b border-[var(--accent)] outline-none resize-none"
+            />
+          ) : (
           <p
             className={[
               'text-[15px] font-medium leading-snug',
@@ -210,6 +329,7 @@ function MobileCard({
               />
             ) : title}
           </p>
+          )}
         </div>
 
         {/* Right: badges + xp — vertically centered */}
