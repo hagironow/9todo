@@ -113,6 +113,7 @@ export default function Home() {
     completeTask,
     uncompleteTask,
     deferTask,
+    undeferTask,
     continueTask,
     assignTaskSlot,
     removeTask,
@@ -385,9 +386,14 @@ export default function Home() {
 
   const handleUncomplete = useCallback(
     (item: ScheduledItem) => {
+      // 미룬 블록이면 미루기 취소, 아니면 완료 취소
+      if ('isDeferred' in item && item.isDeferred) {
+        if (!undeferTask(item.id)) window.alert(t.undoDeferBlocked);
+        return;
+      }
       uncompleteTask(item.id);
     },
-    [uncompleteTask]
+    [uncompleteTask, undeferTask, t]
   );
 
   const [deferTarget, setDeferTarget] = useState<ScheduledItem | null>(null);

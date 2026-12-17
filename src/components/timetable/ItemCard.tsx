@@ -349,8 +349,8 @@ export default function ItemCard({
         </div>
       </div>
 
-      {/* 완료 상태: 클릭하면 완료 취소 */}
-      {!editing && !isReadOnly && isCompleted && onUncomplete && (
+      {/* 완료/미룸 상태: 클릭하면 완료 취소 / 미루기 취소 */}
+      {!editing && !isReadOnly && isInactive && onUncomplete && (
         <button
           onClick={(e) => { e.stopPropagation(); onUncomplete(item); }}
           className={[
@@ -359,9 +359,9 @@ export default function ItemCard({
             'opacity-0 group-hover:opacity-100 transition-opacity duration-150',
             'bg-[var(--surface-inset)]/80 backdrop-blur-sm',
           ].join(' ')}
-          title={t.undoComplete}
+          title={isCompleted ? t.undoComplete : t.undoDefer}
         >
-          <span className="text-[12px] font-medium text-[var(--muted-foreground)]">{t.undoComplete}</span>
+          <span className="text-[12px] font-medium text-[var(--muted-foreground)]">{isCompleted ? t.undoComplete : t.undoDefer}</span>
         </button>
       )}
 

@@ -238,6 +238,24 @@ function hasContent(s: AppState): boolean {
 }
 const INITIAL_SYNC_TIMEOUT_MS = 4000;
 
+/** 미루기로 만들어진 복제본 찾기. deferredFromId가 없던 예전 데이터는 제목·미룬 횟수로 찾는다 */
+function findDeferClone(tasks: Task[], original: Task): Task | undefined {
+  return (
+    tasks.find((t) => t.deferredFromId === original.id) ??
+    tasks
+      .filter(
+        (t) =>
+          t.id !== original.id &&
+          !t.deferredFromId &&
+          t.origin === 'deferred' &&
+          t.title === original.title &&
+          t.deferCount === original.deferCount + 1 &&
+          t.createdAt >= original.createdAt,
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  );
+}
+
 export function importStateFromJSON(json: string): AppState {
   return migrateHabits(migrateBacklogDates(resolveProjectColors(JSON.parse(json) as AppState)));
 }
@@ -377,6 +395,11 @@ export function useAppData() {
     const timeout = new Promise<void>((resolve) => setTimeout(resolve, INITIAL_SYNC_TIMEOUT_MS));
     void Promise.race([syncNow(), timeout]).finally(() => setLoading(false));
   }, [applyState, syncNow]);
+
+  // 화면에 반영된 상태와 항상 맞춘다 (StrictMode 이중 실행 등으로 어긋나지 않도록)
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // 앱으로 돌아올 때 / 다시 온라인이 될 때 동기화
   useEffect(() => {
@@ -590,6 +613,34 @@ export function useAppData() {
     [update],
   );
 
+  /**
+   * 미루기 취소 — 백로그로 간 복제본을 지우고 원본을 슬롯에 되살린다.
+   * 복제본을 이미 완료했거나 또 미뤘으면 되돌리지 않는다 (false 반환).
+   */
+  const undeferTask = useCallback(
+    (taskId: string): boolean => {
+      const committed = stateRef.current.tasks;
+      const original = committed.find((t) => t.id === taskId);
+      if (!original?.isDeferred) return false;
+      const clone = findDeferClone(committed, original);
+      if (clone && (clone.completedAt || clone.isDeferred)) return false;
+      update((p) => {
+        const orig = p.tasks.find((t) => t.id === taskId);
+        if (!orig?.isDeferred) return p;
+        const c = findDeferClone(p.tasks, orig);
+        if (c && (c.completedAt || c.isDeferred)) return p;
+        return {
+          ...p,
+          tasks: p.tasks
+            .filter((t) => t.id !== c?.id)
+            .map((t) => (t.id === taskId ? { ...t, isDeferred: undefined } : t)),
+        };
+      });
+      return true;
+    },
+    [update],
+  );
+
   const deferTask = useCallback(
     (taskId: string) => {
       update((prev) => {
@@ -603,6 +654,7 @@ export function useAppData() {
           date: null,
           deferCount: original.deferCount + 1,
           origin: 'deferred' as const,
+          deferredFromId: original.id,
           createdAt: new Date().toISOString(),
           isDeferred: undefined,
         };
@@ -1222,6 +1274,7 @@ export function useAppData() {
     setProjectFirstMode,
     // task
     addTask,
+    undeferTask,
     completeTask,
     uncompleteTask,
     deferTask,

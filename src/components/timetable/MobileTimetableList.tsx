@@ -103,6 +103,8 @@ function MobileCard({
   const { t } = useLocale();
   const { item, period, priority, isRoutine } = card;
   const isCompleted = !!item.completedAt;
+  const isDeferred = 'isDeferred' in item && !!item.isDeferred;
+  const isInactive = isCompleted || isDeferred;
   const title = getItemTitle(item);
   const xp = getXpForPriority(priority);
   const isTapped = tappedId === item.id;
@@ -127,8 +129,8 @@ function MobileCard({
     ? 'var(--accent)'
     : 'var(--border-subtle)';
 
-  const canEdit = !isReadOnly && !isCompleted && !isRoutine && !!onUpdateTitle;
-  const canShowActions = !isReadOnly && !isCompleted;
+  const canEdit = !isReadOnly && !isInactive && !isRoutine && !!onUpdateTitle;
+  const canShowActions = !isReadOnly && !isInactive;
 
   // ── 탭 = 수정 ──
   const [editing, setEditing] = useState(false);
@@ -245,7 +247,7 @@ function MobileCard({
       </div>
 
       {/* Main content */}
-      <div className={['flex-1 px-3.5 py-3.5 flex items-center gap-3', isCompleted ? 'opacity-60' : ''].join(' ')}>
+      <div className={['flex-1 px-3.5 py-3.5 flex items-center gap-3', isInactive ? 'opacity-60' : ''].join(' ')}>
         {/* Left: period + priority — vertically centered */}
         <div className="flex flex-col items-center justify-center gap-0.5 flex-shrink-0 w-14 whitespace-nowrap">
           <span className="text-[10px] text-[var(--muted-foreground)] leading-none text-center">
@@ -316,13 +318,15 @@ function MobileCard({
               'text-[15px] font-medium leading-snug',
               isCompleted
                 ? 'line-through text-[var(--muted-foreground)]'
+                : isDeferred
+                ? 'line-through text-[var(--g-error)]'
                 : 'text-[var(--card-foreground)]',
             ].join(' ')}
           >
             {hasChecklist(title) ? (
               <ChecklistText
                 title={title}
-                onToggle={!isReadOnly && !isCompleted && !isRoutine && onUpdateTitle ? (next) => {
+                onToggle={!isReadOnly && !isInactive && !isRoutine && onUpdateTitle ? (next) => {
                   onUpdateTitle(item, next);
                   if (isAllChecked(next)) onComplete(item);
                 } : undefined}
@@ -346,7 +350,7 @@ function MobileCard({
       </div>
 
       {/* Tap action overlay */}
-      {isTapped && !isCompleted && !isReadOnly && (
+      {isTapped && !isInactive && !isReadOnly && (
         <div className="absolute inset-0 rounded-[var(--radius)] bg-[var(--surface-inset)]/95 backdrop-blur-sm flex items-center justify-center gap-3">
           <button
             onClick={(e) => { e.stopPropagation(); onComplete(item); onTap(null); }}
@@ -389,13 +393,13 @@ function MobileCard({
         </div>
       )}
 
-      {/* Completed: tap to uncomplete */}
-      {isCompleted && !isReadOnly && onUncomplete && (
+      {/* Completed / deferred: tap to undo */}
+      {isInactive && !isReadOnly && onUncomplete && (
         <button
           onClick={(e) => { e.stopPropagation(); onUncomplete(item); }}
-          className="absolute top-2 right-3 text-[11px] text-[var(--muted-foreground)]"
+          className="absolute top-1 right-1 px-2 py-1.5 text-[12px] text-[var(--muted-foreground)]"
         >
-          {t.undoComplete}
+          {isCompleted ? t.undoComplete : t.undoDefer}
         </button>
       )}
     </div>
