@@ -24,6 +24,7 @@ import type {
 import { resolveColor, hexToColorIndex, DEFAULT_THEME } from '@/lib/colors';
 import { trackSlotFill, trackTaskComplete, trackRoutineComplete, trackDefer, trackRepeat, trackProjectCreate, trackTaskCreate, trackRetroSave } from '@/lib/analytics';
 import { getToday, getWeekKey, getMonthKey } from '@/lib/date';
+import { removeCheckedLines } from '@/lib/checklist';
 import {
   getSyncKey,
   setSyncKey,
@@ -631,6 +632,8 @@ export function useAppData() {
         const clone: Task = {
           ...original,
           id: `item_${nanoid()}`,
+          // 체크리스트: 완료한 체크는 빼고 남은 것만 넘긴다 (원래 블록은 완료 기록으로 그대로 남음)
+          title: removeCheckedLines(original.title),
           slot,
           date: slot ? date : null,
           completedAt: null,
