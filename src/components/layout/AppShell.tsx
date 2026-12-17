@@ -21,6 +21,7 @@ interface AppShellProps {
   onExport?: () => void;
   onImport?: () => void;
   onResetData?: () => void;
+  onSync?: () => void;
   projectFirstMode: boolean;
   onProjectFirstModeChange: (enabled: boolean) => void;
   onSearchClick?: () => void;
@@ -44,6 +45,7 @@ export default function AppShell({
   onExport,
   onImport,
   onResetData,
+  onSync,
   projectFirstMode,
   onProjectFirstModeChange,
   onSearchClick,
@@ -92,6 +94,7 @@ export default function AppShell({
         onExport={onExport}
         onImport={onImport}
         onResetData={onResetData}
+        onSync={onSync}
         projectFirstMode={projectFirstMode}
         onProjectFirstModeChange={onProjectFirstModeChange}
         className="hidden md:flex"
@@ -141,6 +144,10 @@ export default function AppShell({
                 onResetData?.();
                 setSidebarOpen(false);
               }}
+              onSync={onSync && (() => {
+                onSync();
+                setSidebarOpen(false);
+              })}
               projectFirstMode={projectFirstMode}
               onProjectFirstModeChange={onProjectFirstModeChange}
             />

@@ -32,3 +32,6 @@ Thumbs.db
 .agents/
 .codex/
 AGENTS.md
+
+# wrangler local dev
+.wrangler/

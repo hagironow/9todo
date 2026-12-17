@@ -24,6 +24,18 @@ import type {
 import { resolveColor, hexToColorIndex, DEFAULT_THEME } from '@/lib/colors';
 import { trackSlotFill, trackTaskComplete, trackRoutineComplete, trackDefer, trackRepeat, trackProjectCreate, trackTaskCreate, trackRetroSave } from '@/lib/analytics';
 import { getToday, getWeekKey, getMonthKey } from '@/lib/date';
+import {
+  getSyncKey,
+  setSyncKey,
+  getSyncMeta,
+  setSyncMeta,
+  clearSyncMeta,
+  fetchRemote,
+  pushRemote,
+  SyncAuthError,
+} from '@/lib/sync';
+
+export type SyncStatus = 'off' | 'syncing' | 'synced' | 'error' | 'auth_error';
 
 const STORAGE_KEY = '9todo_state';
 const CONSENT_KEY = '9todo_storage_consent';
@@ -205,6 +217,26 @@ function migrateHabits(state: AppState): AppState {
   return state;
 }
 
+/** 저장된/원격 상태를 현재 스키마로 정규화 */
+function normalizeState(raw: AppState): AppState {
+  return migrateHabits(migrateGoalCompassToTasks(migrateBacklogDates(migrateRoutinesToTasks(resolveProjectColors(raw)))));
+}
+
+const PUSH_DEBOUNCE_MS = 1500;
+
+/** 사용자가 만든 데이터가 하나라도 있는지 */
+function hasContent(s: AppState): boolean {
+  return (
+    (s.tasks?.length ?? 0) > 0 ||
+    (s.projects?.length ?? 0) > 0 ||
+    (s.notes?.length ?? 0) > 0 ||
+    (s.habits?.length ?? 0) > 0 ||
+    (s.goalTasks?.length ?? 0) > 0 ||
+    (s.retrospectives?.length ?? 0) > 0
+  );
+}
+const INITIAL_SYNC_TIMEOUT_MS = 4000;
+
 export function importStateFromJSON(json: string): AppState {
   return migrateHabits(migrateBacklogDates(resolveProjectColors(JSON.parse(json) as AppState)));
 }
@@ -215,7 +247,107 @@ export function useAppData() {
   const [error, setError] = useState<string | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 초기 로드: localStorage에서 읽기
+  const stateRef = useRef<AppState>(EMPTY_STATE);
+  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncingRef = useRef(false);
+  const syncAgainRef = useRef(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('off');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [syncEnabled, setSyncEnabled] = useState(false);
+
+  // ── 기기 동기화 ───────────────────────────────────────────────
+  const applyState = useCallback((next: AppState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const syncNow = useCallback(async (): Promise<void> => {
+    if (syncingRef.current) {
+      syncAgainRef.current = true;
+      return;
+    }
+    syncingRef.current = true;
+    try {
+      do {
+        syncAgainRef.current = false;
+        const key = getSyncKey();
+        if (!key) {
+          setSyncStatus('off');
+          return;
+        }
+        setSyncStatus('syncing');
+        try {
+          const meta = getSyncMeta();
+          const remote = await fetchRemote(key);
+          const remoteAt = remote.updatedAt ?? 0;
+          const dirty = meta.lastEdit > meta.remoteSeen;
+          const now = Date.now();
+
+          if (remote.state && remoteAt > meta.remoteSeen && !(dirty && meta.lastEdit > remoteAt)) {
+            // 다른 기기의 변경이 더 최신 → 받아오기
+            const next = normalizeState(remote.state);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+            applyState(next);
+            setSyncMeta({ lastEdit: remoteAt, remoteSeen: remoteAt, lastSyncedAt: now });
+          } else if (dirty || !remote.state) {
+            // 이 기기의 변경이 더 최신(또는 서버가 비어있음) → 올리기
+            const editAt = meta.lastEdit || now;
+            await pushRemote(key, editAt, stateRef.current);
+            setSyncMeta({ lastEdit: Math.max(getSyncMeta().lastEdit, editAt), remoteSeen: editAt, lastSyncedAt: now });
+          } else {
+            setSyncMeta({ lastSyncedAt: now });
+          }
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+        } catch (err) {
+          console.error('[sync]', err);
+          setSyncStatus(err instanceof SyncAuthError ? 'auth_error' : 'error');
+          return;
+        }
+      } while (syncAgainRef.current);
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [applyState]);
+
+  const schedulePush = useCallback(() => {
+    if (!getSyncKey()) return;
+    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = setTimeout(() => void syncNow(), PUSH_DEBOUNCE_MS);
+  }, [syncNow]);
+
+  /** 동기화 키 연결. 서버에 데이터가 있으면 그걸 받아오고, 비어있으면 이 기기 데이터를 올린다. */
+  const connectSync = useCallback(async (key: string): Promise<boolean> => {
+    const trimmed = key.trim();
+    if (!trimmed) return false;
+    let remoteHasData = false;
+    try {
+      const remote = await fetchRemote(trimmed); // 키 검증 겸 서버 데이터 확인
+      remoteHasData = !!remote.state && hasContent(remote.state);
+    } catch (err) {
+      setSyncStatus(err instanceof SyncAuthError ? 'auth_error' : 'error');
+      return false;
+    }
+    setSyncKey(trimmed);
+    setSyncEnabled(true);
+    // 처음 연결: 서버에 데이터가 있으면 서버 우선, 서버가 비어있으면 이 기기 데이터를 올림
+    // (빈 기기를 먼저 연결해도 기존 기기 데이터가 빈 값으로 덮이지 않도록)
+    const localWins = !remoteHasData && hasContent(stateRef.current);
+    setSyncMeta({ lastEdit: localWins ? Date.now() : 0, remoteSeen: 0, lastSyncedAt: null });
+    await syncNow();
+    return true;
+  }, [syncNow]);
+
+  const disconnectSync = useCallback(() => {
+    setSyncKey(null);
+    setSyncEnabled(false);
+    clearSyncMeta();
+    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    setLastSyncedAt(null);
+    setSyncStatus('off');
+  }, []);
+
+  // 초기 로드: localStorage에서 읽고, 동기화 키가 있으면 서버와 맞춘 뒤 로딩 해제
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -227,18 +359,42 @@ export function useAppData() {
         if (parsed.tasks.length < before) {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
         }
-        setState(migrateHabits(migrateGoalCompassToTasks(migrateBacklogDates(migrateRoutinesToTasks(parsed)))));
+        applyState(normalizeState(parsed));
       }
     } catch (err) {
       console.error('[useAppData] localStorage read error', err);
       setError(String(err));
-    } finally {
-      setLoading(false);
     }
-  }, []);
 
-  // debounce 300ms localStorage 저장
+    if (!getSyncKey()) {
+      setLoading(false);
+      return;
+    }
+    setSyncEnabled(true);
+    setLastSyncedAt(getSyncMeta().lastSyncedAt);
+    // 서버가 느리거나 오프라인이어도 앱은 열리도록 타임아웃
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, INITIAL_SYNC_TIMEOUT_MS));
+    void Promise.race([syncNow(), timeout]).finally(() => setLoading(false));
+  }, [applyState, syncNow]);
+
+  // 앱으로 돌아올 때 / 다시 온라인이 될 때 동기화
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncNow();
+    };
+    const onOnline = () => void syncNow();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [syncNow]);
+
+  // debounce 300ms localStorage 저장 + 서버 업로드 예약
   const persist = useCallback((nextState: AppState) => {
+    stateRef.current = nextState;
+    setSyncMeta({ lastEdit: Date.now() });
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       try {
@@ -247,7 +403,8 @@ export function useAppData() {
         console.error('[useAppData] localStorage write error', err);
       }
     }, 300);
-  }, []);
+    schedulePush();
+  }, [schedulePush]);
 
   // 상태 업데이트 + 저장
   const update = useCallback(
@@ -1106,6 +1263,11 @@ export function useAppData() {
     // retrospective
     upsertRetrospective,
     removeRetrospective,
+    // sync
+    sync: { status: syncStatus, lastSyncedAt, enabled: syncEnabled },
+    syncNow,
+    connectSync,
+    disconnectSync,
     // misc
     batchUpdate,
     setActiveProjectFilter,
