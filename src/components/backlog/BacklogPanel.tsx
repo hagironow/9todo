@@ -143,10 +143,12 @@ export default function BacklogPanel({
       </button>
 
       {/* Body */}
+      {/* 높이 제한 없이 펼침/접힘 애니메이션 (grid 0fr ↔ 1fr) — 항목이 많아도 잘리지 않음 */}
       <div
-        className="overflow-hidden transition-all duration-250 ease-in-out"
-        style={{ maxHeight: expanded ? '800px' : '0px' }}
+        className="grid transition-[grid-template-rows] duration-250 ease-in-out"
+        style={{ gridTemplateRows: expanded ? '1fr' : '0fr' }}
       >
+        <div className="min-h-0 overflow-hidden">
         <div className="border-t border-[var(--border)]">
           {totalCount === 0 ? (
             <div className="py-8 flex flex-col items-center gap-2 text-center px-3">
@@ -246,6 +248,7 @@ export default function BacklogPanel({
               )}
             </div>
           )}
+        </div>
         </div>
       </div>
     </section>

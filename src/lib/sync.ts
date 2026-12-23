@@ -2,9 +2,7 @@
  * 기기 간 동기화 클라이언트 (Cloudflare KV + /api/sync)
  *
  * - 동기화 키가 없으면 아무것도 하지 않는다 (로컬 전용 동작 유지)
- * - lastEdit: 이 기기에서 마지막으로 수정한 시각
- * - remoteSeen: 서버와 마지막으로 맞춘 서버 데이터의 updatedAt
- * - lastEdit > remoteSeen 이면 아직 안 올린 변경이 있음 (dirty)
+ * - 병합은 항목 단위로 한다 (src/lib/merge.ts)
  */
 
 import type { AppState } from '@/lib/types';
@@ -14,8 +12,6 @@ const META_STORAGE = '9todo_sync_meta';
 const ENDPOINT = '/api/sync';
 
 export interface SyncMeta {
-  lastEdit: number;
-  remoteSeen: number;
   lastSyncedAt: number | null; // 마지막 성공 시각 (표시용)
 }
 
@@ -39,11 +35,11 @@ export function setSyncKey(key: string | null): void {
 export function getSyncMeta(): SyncMeta {
   try {
     const raw = localStorage.getItem(META_STORAGE);
-    if (raw) return { lastEdit: 0, remoteSeen: 0, lastSyncedAt: null, ...JSON.parse(raw) };
+    if (raw) return { lastSyncedAt: null, ...JSON.parse(raw) };
   } catch {
     /* ignore */
   }
-  return { lastEdit: 0, remoteSeen: 0, lastSyncedAt: null };
+  return { lastSyncedAt: null };
 }
 
 export function setSyncMeta(patch: Partial<SyncMeta>): SyncMeta {
