@@ -35,6 +35,7 @@ import {
   pushRemote,
   SyncAuthError,
 } from '@/lib/sync';
+import { mergeStates, stampChanges } from '@/lib/merge';
 
 export type SyncStatus = 'off' | 'syncing' | 'synced' | 'error' | 'auth_error';
 
@@ -225,17 +226,6 @@ function normalizeState(raw: AppState): AppState {
 
 const PUSH_DEBOUNCE_MS = 1500;
 
-/** 사용자가 만든 데이터가 하나라도 있는지 */
-function hasContent(s: AppState): boolean {
-  return (
-    (s.tasks?.length ?? 0) > 0 ||
-    (s.projects?.length ?? 0) > 0 ||
-    (s.notes?.length ?? 0) > 0 ||
-    (s.habits?.length ?? 0) > 0 ||
-    (s.goalTasks?.length ?? 0) > 0 ||
-    (s.retrospectives?.length ?? 0) > 0
-  );
-}
 const INITIAL_SYNC_TIMEOUT_MS = 4000;
 
 /** 미루기로 만들어진 복제본 찾기. deferredFromId가 없던 예전 데이터는 제목·미룬 횟수로 찾는다 */
@@ -296,26 +286,24 @@ export function useAppData() {
         }
         setSyncStatus('syncing');
         try {
-          const meta = getSyncMeta();
+          // 서버 데이터를 받아 이 기기 데이터와 항목 단위로 합치고,
+          // 합친 결과가 이 기기와 다르면 반영, 서버와 다르면 올린다
           const remote = await fetchRemote(key);
-          const remoteAt = remote.updatedAt ?? 0;
-          const dirty = meta.lastEdit > meta.remoteSeen;
-          const now = Date.now();
+          const remoteState = remote.state ? normalizeState(remote.state) : null;
+          const local = stateRef.current;
+          const merged = remoteState ? mergeStates(local, remoteState) : local;
+          const mergedJson = JSON.stringify(merged);
 
-          if (remote.state && remoteAt > meta.remoteSeen && !(dirty && meta.lastEdit > remoteAt)) {
-            // 다른 기기의 변경이 더 최신 → 받아오기
-            const next = normalizeState(remote.state);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-            applyState(next);
-            setSyncMeta({ lastEdit: remoteAt, remoteSeen: remoteAt, lastSyncedAt: now });
-          } else if (dirty || !remote.state) {
-            // 이 기기의 변경이 더 최신(또는 서버가 비어있음) → 올리기
-            const editAt = meta.lastEdit || now;
-            await pushRemote(key, editAt, stateRef.current);
-            setSyncMeta({ lastEdit: Math.max(getSyncMeta().lastEdit, editAt), remoteSeen: editAt, lastSyncedAt: now });
-          } else {
-            setSyncMeta({ lastSyncedAt: now });
+          if (mergedJson !== JSON.stringify(local)) {
+            if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+            localStorage.setItem(STORAGE_KEY, mergedJson);
+            applyState(merged);
           }
+          if (!remoteState || mergedJson !== JSON.stringify(remoteState)) {
+            await pushRemote(key, Date.now(), merged);
+          }
+          const now = Date.now();
+          setSyncMeta({ lastSyncedAt: now });
           setLastSyncedAt(now);
           setSyncStatus('synced');
         } catch (err) {
@@ -339,20 +327,16 @@ export function useAppData() {
   const connectSync = useCallback(async (key: string): Promise<boolean> => {
     const trimmed = key.trim();
     if (!trimmed) return false;
-    let remoteHasData = false;
     try {
-      const remote = await fetchRemote(trimmed); // 키 검증 겸 서버 데이터 확인
-      remoteHasData = !!remote.state && hasContent(remote.state);
+      await fetchRemote(trimmed); // 키 검증
     } catch (err) {
       setSyncStatus(err instanceof SyncAuthError ? 'auth_error' : 'error');
       return false;
     }
     setSyncKey(trimmed);
     setSyncEnabled(true);
-    // 처음 연결: 서버에 데이터가 있으면 서버 우선, 서버가 비어있으면 이 기기 데이터를 올림
-    // (빈 기기를 먼저 연결해도 기존 기기 데이터가 빈 값으로 덮이지 않도록)
-    const localWins = !remoteHasData && hasContent(stateRef.current);
-    setSyncMeta({ lastEdit: localWins ? Date.now() : 0, remoteSeen: 0, lastSyncedAt: null });
+    // 처음 연결: 서버 데이터와 이 기기 데이터를 항목 단위로 합친다 (어느 쪽도 지워지지 않음)
+    setSyncMeta({ lastSyncedAt: null });
     await syncNow();
     return true;
   }, [syncNow]);
@@ -404,7 +388,14 @@ export function useAppData() {
   // 앱으로 돌아올 때 / 다시 온라인이 될 때 동기화
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void syncNow();
+      if (document.visibilityState === 'visible') {
+        void syncNow();
+      } else if (pushTimerRef.current) {
+        // 앱을 닫거나 다른 앱으로 갈 때 기다리던 업로드를 바로 보낸다 (모바일에서 유실 방지)
+        clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
+        void syncNow();
+      }
     };
     const onOnline = () => void syncNow();
     document.addEventListener('visibilitychange', onVisible);
@@ -418,7 +409,6 @@ export function useAppData() {
   // debounce 300ms localStorage 저장 + 서버 업로드 예약
   const persist = useCallback((nextState: AppState) => {
     stateRef.current = nextState;
-    setSyncMeta({ lastEdit: Date.now() });
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       try {
@@ -434,7 +424,9 @@ export function useAppData() {
   const update = useCallback(
     (updater: (prev: AppState) => AppState) => {
       setState((prev) => {
-        const next = updater(prev);
+        const changed = updater(prev);
+        if (changed === prev) return prev; // 바뀐 게 없으면 저장·업로드하지 않음
+        const next = stampChanges(prev, changed);
         persist(next);
         return next;
       });

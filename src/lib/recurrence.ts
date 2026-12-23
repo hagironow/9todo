@@ -1,4 +1,3 @@
-import { nanoid } from 'nanoid';
 import type { Task } from './types';
 
 function parseDate(dateStr: string): Date {
@@ -70,7 +69,8 @@ export function shouldCreateRecurringInstance(
 /** 반복 투두 인스턴스(일반 Task) 생성 — 기본 슬롯에 자동 배치 */
 export function createRecurringInstance(parent: Task, date: string): Task {
   return {
-    id: `item_${nanoid()}`,
+    // 반복 원본 + 날짜로 ID를 고정 — 두 기기가 같은 날 각각 만들어도 동기화 때 하나로 합쳐진다
+    id: `item_rec_${parent.id}_${date}`,
     type: 'task',
     title: parent.title,
     projectId: parent.projectId,
